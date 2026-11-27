@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { AgentInfo, AgentStatus, Register } from 'claude-code'
 
 import type { Verdict } from '../types'
 
@@ -9,6 +9,7 @@ const CONSIGNE = `À la toute fin de chaque réponse qui clôt ton tour (pas dan
 - \`**✅ Terminé**\` : la demande est entièrement faite (livrée, poussée, vérifiée selon ce qu'elle exigeait) et l'utilisateur n'a rien à faire.
 - \`**👉 À toi :** <action précise en moins de 12 mots>\` : il reste quelque chose que seul l'utilisateur peut faire ou trancher (répondre à une question, valider une maquette, approuver, tester sur son poste…).
 - \`**⏳ Pas fini :** <ce qui reste, en moins de 12 mots>\` : tu n'as pas fini (travail en arrière-plan, CI qui tourne, étape que tu feras au prochain tour).
+Tant qu'un sous-agent, un fil ou une tâche de fond que tu as lancé tourne encore, c'est Pas fini, même si tu poses aussi une question : l'utilisateur ne doit pas croire qu'on l'attend.
 Ne dis jamais Terminé s'il reste un commit, un push, une vérification ou une question ouverte. Cette ligne est lue par une extension qui l'affiche à l'utilisateur.`
 
 // Entre le libellé et le détail : espaces, deux-points et gras/italique (`**👉 À toi :** x`, `**👉 À toi** : x`).
@@ -61,6 +62,22 @@ export function retirerVerdict(text: string): string {
   return lignes.join('\n').replace(/\s+$/, '')
 }
 
+const EN_VIE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting'])
+
+/**
+ * Filet de sécurité : tant qu'un sous-agent tourne, ni « À toi » ni « Terminé ».
+ * Le verdict devient « Pas fini » et nomme la sous-tâche ; le tour suivant,
+ * déclenché à la fin de l'agent, recalcule le bandeau.
+ */
+export function corriger(v: Verdict, agents: readonly Pick<AgentInfo, 'description' | 'status'>[]): Verdict {
+  if (v.kind !== 'a-toi' && v.kind !== 'fini') return v
+  const actifs = agents.filter(a => EN_VIE.has(a.status))
+  if (actifs.length === 0) return v
+  const nom = actifs[0]?.description?.trim() || 'une sous-tâche'
+  const detail = actifs.length === 1 ? `« ${nom} » tourne encore` : `${actifs.length} sous-tâches tournent encore`
+  return { kind: 'en-cours', detail }
+}
+
 const LIBELLE: Record<Exclude<Verdict['kind'], 'inconnu'>, { icone: string; texte: string; couleur: string }> = {
   fini: { icone: '✅', texte: 'Terminé — rien à faire de ton côté', couleur: 'green' },
   'a-toi': { icone: '👉', texte: 'À toi', couleur: 'yellow' },
@@ -88,7 +105,13 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && e.reason === 'answer') {
-      const v = lire(e.answer)
+      let agents: AgentInfo[] = []
+      try {
+        agents = await $.agent.list()
+      } catch {
+        // Liste indisponible : on garde le verdict du modèle.
+      }
+      const v = corriger(lire(e.answer), agents)
       // Sans verdict, pas de bandeau. Plus de notification : le bandeau suffit.
       if (v.kind === 'inconnu') {
         await update($, dernier, () => null)

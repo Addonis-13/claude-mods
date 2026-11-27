@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { lire, retirerVerdict } from './register'
+import { corriger, lire, retirerVerdict } from './register'
 
 test('fini', () => expect(lire('blabla\n\n**✅ Terminé**')).toEqual({ kind: 'fini', detail: '' }))
 test('à toi', () => expect(lire('x\n**👉 À toi :** valider la maquette')).toEqual({ kind: 'a-toi', detail: 'valider la maquette' }))
@@ -85,4 +85,24 @@ test('retirerVerdict', () => {
   expect(retirerVerdict('Réponse.\n\n**✅ Terminé**\n')).toBe('Réponse.')
   expect(retirerVerdict('Rien ici.')).toBe('Rien ici.')
   expect(retirerVerdict('**✅ Terminé** au début\na\nb\nc')).toBe('**✅ Terminé** au début\na\nb\nc')
+})
+
+// 7. Une sous-tâche qui tourne l'emporte sur « À toi » et « Terminé ».
+test('corriger : sous-agent actif', () => {
+  const actif = [{ description: 'Corriger les salles vides', status: 'running' as const }]
+  const fini = [{ description: 'Relire', status: 'completed' as const }]
+  expect(corriger({ kind: 'a-toi', detail: 'fusionner' }, actif)).toEqual({ kind: 'en-cours', detail: '« Corriger les salles vides » tourne encore' })
+  expect(corriger({ kind: 'fini', detail: '' }, actif).kind).toBe('en-cours')
+  expect(corriger({ kind: 'a-toi', detail: 'fusionner' }, fini)).toEqual({ kind: 'a-toi', detail: 'fusionner' })
+  expect(corriger({ kind: 'a-toi', detail: 'x' }, [...actif, { description: 'B', status: 'waiting' as const }]).detail).toBe('2 sous-tâches tournent encore')
+})
+
+test('bandeau : « À toi » devient « Pas fini » si un agent tourne', async ($, on) => {
+  on('turn.complete', () => ({ text: '' }))
+  on('agent.list', () => ({ value: [{ id: 'a1', description: 'Corriger les salles vides', type: 'general-purpose', status: 'running', kind: 'local_agent' }] }) as never)
+  await $.turn.complete(tour('x\n**👉 À toi :** dire si je fusionne') as never)
+  const ui = await $.ui.mount({ plugin: 'verdict-fin', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false } } as never)
+  expect(await ui.find({ type: 'Text', text: /Pas fini/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /À toi/ })).toBeUndefined()
+  await ui.unmount()
 })
