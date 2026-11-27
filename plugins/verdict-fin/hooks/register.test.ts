@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { lire } from './register'
+import { lire, retirerVerdict } from './register'
 
 test('fini', () => expect(lire('blabla\n\n**✅ Terminé**')).toEqual({ kind: 'fini', detail: '' }))
 test('à toi', () => expect(lire('x\n**👉 À toi :** valider la maquette')).toEqual({ kind: 'a-toi', detail: 'valider la maquette' }))
@@ -50,8 +50,8 @@ function tour(answer: string) {
   return { answer, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
 }
 
-// 5. Sans verdict : ni notification, ni bandeau.
-test('sans verdict : rien affiché', async ($, on) => {
+// 5. Aucune notification ; sans verdict, pas de bandeau.
+test('sans verdict : rien affiché, jamais de notification', async ($, on) => {
   const toasts: string[] = []
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
@@ -60,10 +60,8 @@ test('sans verdict : rien affiché', async ($, on) => {
   on('turn.complete', () => ({ text: '' }))
 
   await $.turn.complete(tour('x\n**✅ Terminé**') as never)
-  expect(toasts).toEqual(['✅ Terminé — rien à faire de ton côté'])
-
   await $.turn.complete(tour('juste du texte') as never)
-  expect(toasts.length).toBe(1)
+  expect(toasts).toEqual([])
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'verdict-fin', component: 'AbovePrompt', surface, props: { hasSurvey: false } } as never)
@@ -79,4 +77,12 @@ test('avec verdict : bandeau affiché', async ($, on) => {
   const ui = await $.ui.mount({ plugin: 'verdict-fin', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false } } as never)
   expect((await ui.find({ type: 'Text', text: /test_e2e/ }))?.text).toBe(' : lancer test_e2e')
   await ui.unmount()
+})
+
+// 6. La ligne de verdict est retirée du message affiché.
+test('retirerVerdict', () => {
+  expect(retirerVerdict('Réponse.\n\n**👉 À toi :** valider')).toBe('Réponse.')
+  expect(retirerVerdict('Réponse.\n\n**✅ Terminé**\n')).toBe('Réponse.')
+  expect(retirerVerdict('Rien ici.')).toBe('Rien ici.')
+  expect(retirerVerdict('**✅ Terminé** au début\na\nb\nc')).toBe('**✅ Terminé** au début\na\nb\nc')
 })

@@ -36,15 +36,29 @@ function nettoyer(ligne: string): string {
     .replace(/\*/g, '')
 }
 
-export function lire(answer: string): Verdict {
-  const lignes = answer.trim().split('\n').map(nettoyer)
-  for (const ligne of lignes.slice(-3).reverse()) {
+function chercher(lignes: string[]): { index: number; verdict: Verdict } | null {
+  const debut = Math.max(0, lignes.length - 3)
+  for (let i = lignes.length - 1; i >= debut; i--) {
+    const ligne = nettoyer(lignes[i] ?? '')
     for (const [kind, motif] of MOTIFS) {
       const m = motif.exec(ligne)
-      if (m) return { kind, detail: kind === 'fini' ? '' : (m[1] ?? '').trim() }
+      if (m) return { index: i, verdict: { kind, detail: kind === 'fini' ? '' : (m[1] ?? '').trim() } }
     }
   }
-  return { kind: 'inconnu', detail: '' }
+  return null
+}
+
+export function lire(answer: string): Verdict {
+  return chercher(answer.trim().split('\n'))?.verdict ?? { kind: 'inconnu', detail: '' }
+}
+
+/** Le texte sans sa ligne de verdict : le bandeau du bas suffit. */
+export function retirerVerdict(text: string): string {
+  const lignes = text.replace(/\s+$/, '').split('\n')
+  const trouve = chercher(lignes)
+  if (!trouve) return text
+  lignes.splice(trouve.index, 1)
+  return lignes.join('\n').replace(/\s+$/, '')
 }
 
 const LIBELLE: Record<Exclude<Verdict['kind'], 'inconnu'>, { icone: string; texte: string; couleur: string }> = {
@@ -75,17 +89,22 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && e.reason === 'answer') {
       const v = lire(e.answer)
-      // Sans verdict, ni bandeau ni notification : rien n'est affiché.
+      // Sans verdict, pas de bandeau. Plus de notification : le bandeau suffit.
       if (v.kind === 'inconnu') {
         await update($, dernier, () => null)
       } else {
         await update($, dernier, () => v)
-        const l = LIBELLE[v.kind]
-        $.ui.toast(`${l.icone} ${l.texte}${v.detail ? ` : ${v.detail}` : ''}`, { timeoutMs: 15000 })
       }
     }
     return next(e)
   })
+
+  // Masque la ligne de verdict dans la réponse affichée (le message stocké reste intact).
+  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+    if (e.props.isSummary) return next(e)
+    const text = retirerVerdict(e.props.text)
+    return text === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text } })
+  }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const v = await read($, dernier)
