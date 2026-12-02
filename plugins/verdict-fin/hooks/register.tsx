@@ -8,8 +8,11 @@ const dernier = atom({ plugin: 'verdict-fin', key: 'dernier' } as const, null)
 const CONSIGNE = `À la toute fin de chaque réponse qui clôt ton tour (pas dans les messages intermédiaires), ajoute une dernière ligne, seule, choisie honnêtement parmi :
 - \`**✅ Terminé**\` : la demande est entièrement faite (livrée, poussée, vérifiée selon ce qu'elle exigeait) et l'utilisateur n'a rien à faire.
 - \`**👉 À toi :** <action précise en moins de 12 mots>\` : il reste quelque chose que seul l'utilisateur peut faire ou trancher (répondre à une question, valider une maquette, approuver, tester sur son poste…).
-- \`**⏳ Pas fini :** <ce qui reste, en moins de 12 mots>\` : tu n'as pas fini (travail en arrière-plan, CI qui tourne, étape que tu feras au prochain tour).
-Tant qu'un sous-agent, un fil ou une tâche de fond que tu as lancé tourne encore, c'est Pas fini, même si tu poses aussi une question : l'utilisateur ne doit pas croire qu'on l'attend.
+- \`**⏳ En cours :** <ce qui tourne, en moins de 12 mots>\` : un travail continue sans l'utilisateur et tu seras relancé tout seul à sa fin (sous-agent, fil, tâche de fond, CI surveillée).
+- \`**⏸️ À relancer :** <ce qui reste, en moins de 12 mots>\` : tu n'as pas fini, mais rien ne tourne : la suite ne viendra que si l'utilisateur t'écrit (étape remise au prochain tour, limite atteinte).
+- \`**🚧 Bloqué :** <par qui ou quoi, en moins de 12 mots>\` : ni toi ni l'utilisateur ne pouvez avancer, on attend un tiers ou un correctif (relecture d'un collègue, service en panne, CI cassée ailleurs).
+Tant qu'un sous-agent, un fil ou une tâche de fond que tu as lancé tourne encore, c'est En cours, même si tu poses aussi une question : l'utilisateur ne doit pas croire qu'on l'attend.
+Quand ta réponse récapitule plusieurs fils, le verdict les compte (« 3 fils sur 4 en cours ») au lieu de reprendre le détail de chacun.
 Ne dis jamais Terminé s'il reste un commit, un push, une vérification ou une question ouverte. Cette ligne est lue par une extension qui l'affiche à l'utilisateur.`
 
 // Entre le libellé et le détail : espaces, deux-points et gras/italique (`**👉 À toi :** x`, `**👉 À toi** : x`).
@@ -18,7 +21,10 @@ const SEP = '[\\s*_]*:?[\\s*_]*'
 const MOTIFS: [Verdict['kind'], RegExp][] = [
   ['fini', /^✅\s*Termin[ée]/i],
   ['a-toi', new RegExp(`^👉\\s*[ÀA] toi${SEP}(.*)$`, 'iu')],
-  ['en-cours', new RegExp(`^⏳\\s*Pas fini${SEP}(.*)$`, 'iu')],
+  // « Pas fini » : libellé des versions ≤ 0.3, encore lu dans les vieux messages.
+  ['en-cours', new RegExp(`^⏳\\s*(?:En cours|Pas fini)${SEP}(.*)$`, 'iu')],
+  ['a-relancer', new RegExp(`^⏸\\s*[ÀA] relancer${SEP}(.*)$`, 'iu')],
+  ['bloque', new RegExp(`^🚧\\s*Bloqu[ée]${SEP}(.*)$`, 'iu')],
 ]
 
 /**
@@ -65,12 +71,13 @@ export function retirerVerdict(text: string): string {
 const EN_VIE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting'])
 
 /**
- * Filet de sécurité : tant qu'un sous-agent tourne, ni « À toi » ni « Terminé ».
- * Le verdict devient « Pas fini » et nomme la sous-tâche ; le tour suivant,
- * déclenché à la fin de l'agent, recalcule le bandeau.
+ * Filet de sécurité : tant qu'un sous-agent tourne, ni « À toi », ni « Terminé »,
+ * ni « À relancer » (Claude sera relancé seul). Le verdict devient « En cours »
+ * et nomme la sous-tâche ; le tour suivant, déclenché à la fin de l'agent,
+ * recalcule le bandeau. « Bloqué » reste : l'agent ne lève pas l'attente d'un tiers.
  */
 export function corriger(v: Verdict, agents: readonly Pick<AgentInfo, 'description' | 'status'>[]): Verdict {
-  if (v.kind !== 'a-toi' && v.kind !== 'fini') return v
+  if (v.kind !== 'a-toi' && v.kind !== 'fini' && v.kind !== 'a-relancer') return v
   const actifs = agents.filter(a => EN_VIE.has(a.status))
   if (actifs.length === 0) return v
   const nom = actifs[0]?.description?.trim() || 'une sous-tâche'
@@ -81,7 +88,9 @@ export function corriger(v: Verdict, agents: readonly Pick<AgentInfo, 'descripti
 const LIBELLE: Record<Exclude<Verdict['kind'], 'inconnu'>, { icone: string; texte: string; couleur: string }> = {
   fini: { icone: '✅', texte: 'Terminé — rien à faire de ton côté', couleur: 'green' },
   'a-toi': { icone: '👉', texte: 'À toi', couleur: 'yellow' },
-  'en-cours': { icone: '⏳', texte: 'Pas fini', couleur: 'cyan' },
+  'en-cours': { icone: '⏳', texte: 'En cours — je reviens seul', couleur: 'cyan' },
+  'a-relancer': { icone: '⏸️', texte: 'À relancer — écris-moi pour la suite', couleur: 'magenta' },
+  bloque: { icone: '🚧', texte: 'Bloqué', couleur: 'red' },
 }
 
 export const register: Register = on => {

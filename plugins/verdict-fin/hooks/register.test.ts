@@ -4,7 +4,18 @@ import { corriger, lire, retirerVerdict } from './register'
 test('fini', () => expect(lire('blabla\n\n**✅ Terminé**')).toEqual({ kind: 'fini', detail: '' }))
 test('à toi', () => expect(lire('x\n**👉 À toi :** valider la maquette')).toEqual({ kind: 'a-toi', detail: 'valider la maquette' }))
 test('en cours', () => expect(lire('x\n**⏳ Pas fini :** la CI tourne').detail).toBe('la CI tourne'))
-test('absent', () => expect(lire('juste du texte').kind).toBe('inconnu'))
+test('en cours, nouveau libellé', () => expect(lire('x\n**⏳ En cours :** la CI tourne')).toEqual({ kind: 'en-cours', detail: 'la CI tourne' }))
+test('à relancer', () => {
+  expect(lire('x\n**⏸️ À relancer :** finir les tests')).toEqual({ kind: 'a-relancer', detail: 'finir les tests' })
+  expect(lire('x\n**⏸ A relancer** : finir')).toEqual({ kind: 'a-relancer', detail: 'finir' })
+})
+test('bloqué', () => expect(lire('x\n- **🚧 Bloqué :** relecture de Paul')).toEqual({ kind: 'bloque', detail: 'relecture de Paul' }))
+test('corriger : à relancer devient en cours, bloqué reste', () => {
+  const actif = [{ description: 'Tests', status: 'running' as const }]
+  expect(corriger({ kind: 'a-relancer', detail: 'x' }, actif).kind).toBe('en-cours')
+  expect(corriger({ kind: 'bloque', detail: 'x' }, actif).kind).toBe('bloque')
+})
+test('absent',() => expect(lire('juste du texte').kind).toBe('inconnu'))
 
 // 1. Emoji suivi du sélecteur de variante U+FE0F.
 test('sélecteur de variante U+FE0F', () => {
@@ -97,12 +108,12 @@ test('corriger : sous-agent actif', () => {
   expect(corriger({ kind: 'a-toi', detail: 'x' }, [...actif, { description: 'B', status: 'waiting' as const }]).detail).toBe('2 sous-tâches tournent encore')
 })
 
-test('bandeau : « À toi » devient « Pas fini » si un agent tourne', async ($, on) => {
+test('bandeau : « À toi » devient « En cours » si un agent tourne', async ($, on) => {
   on('turn.complete', () => ({ text: '' }))
   on('agent.list', () => ({ value: [{ id: 'a1', description: 'Corriger les salles vides', type: 'general-purpose', status: 'running', kind: 'local_agent' }] }) as never)
   await $.turn.complete(tour('x\n**👉 À toi :** dire si je fusionne') as never)
   const ui = await $.ui.mount({ plugin: 'verdict-fin', component: 'AbovePrompt', surface: 'desktop', props: { hasSurvey: false } } as never)
-  expect(await ui.find({ type: 'Text', text: /Pas fini/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /En cours/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /À toi/ })).toBeUndefined()
   await ui.unmount()
 })

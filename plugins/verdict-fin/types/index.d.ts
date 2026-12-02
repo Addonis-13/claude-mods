@@ -1,5 +1,5 @@
 export type Verdict = {
-  kind: 'fini' | 'a-toi' | 'en-cours' | 'inconnu'
+  kind: 'fini' | 'a-toi' | 'en-cours' | 'a-relancer' | 'bloque' | 'inconnu'
   detail: string
 }
 
